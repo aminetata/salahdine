@@ -1,0 +1,2337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>I love you — 3D Gallery</title>
+<style>
+  :root{
+    --bg1:#040014;
+    --bg2:#16032b;
+    --neon: #ffb3e6;
+    --accent: #ff66b3;
+    --heart:#ff4d6d;
+  }
+  html,body{height:100%;margin:0}
+  body{
+    background: radial-gradient(1200px 600px at 10% 10%, rgba(255,100,200,.04), transparent 15%),
+                radial-gradient(1000px 500px at 90% 90%, rgba(100,80,255,.03), transparent 15%),
+                linear-gradient(180deg,var(--bg1),var(--bg2));
+    overflow:hidden;
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    color:white;
+  }
+  #ui {
+    position: fixed; left: 16px; bottom: 16px; z-index: 20;
+    display:flex; gap:12px; align-items:center;
+    background: linear-gradient(180deg, rgba(0,0,0,.35), rgba(0,0,0,.25));
+    border-radius: 12px; padding: 8px 12px; backdrop-filter: blur(6px);
+    box-shadow: 0 6px 20px rgba(0,0,0,.6);
+  }
+  #ui button{
+    background: var(--accent); color:#fff; border:0; padding:8px 12px; border-radius:8px;
+    cursor:pointer; font-weight:600;
+  }
+  #ui input[type=file]{display:none}
+  #title {
+    position: fixed; left: 50%; transform: translateX(-50%); top: 18px; z-index:20;
+    font-weight:700; letter-spacing:.6px; color:var(--neon); text-shadow:0 0 10px rgba(255,160,230,.8);
+    pointer-events:none;
+  }
+  /* small help */
+  #help { position: fixed; right: 14px; bottom: 14px; z-index:20; color: rgba(255,255,255,.75); font-size:13px; }
+  /* loader */
+  #loading { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index:30; }
+</style>
+</head>
+<body>
+  <div id="title">I love you so much baby ♡</div>
+
+  <div id="ui">
+    <button id="playBtn">Play Music</button>
+    <button id="toggleBtn">Pause Animation</button>
+    <label style="display:inline-flex;align-items:center;gap:8px;">
+      <input id="fileInput" type="file" accept="image/*" multiple />
+      <button id="uploadBtn" type="button">Upload Images</button>
+    </label>
+    <button id="muteBtn">Mute</button>
+  </div>
+
+  <div id="help">Click anywhere to spawn a card • Tap controls to change music / images</div>
+  <div id="loading">Loading…</div>
+
+  <!-- three.js from CDN -->
+  <script src="https://unpkg.com/three@0.156.0/build/three.min.js"></script>
+  <script>
+  /************************************************************************
+   * Professional single-file Three.js scene:
+   * - 3D "cards" with rounded-corner canvas textures (images)
+   * - neon text sprites
+   * - heart sprites
+   * - music playback (HTMLAudioElement) + basic controls
+   *
+   * Usage:
+   * - Replace imageUrls[] with your public image links OR upload via UI.
+   * - Replace musicUrl with your mp3 link (public).
+   * - Deploy index.html to Netlify / Vercel / GitHub Pages.
+   ************************************************************************/
+
+  // ===== CONFIG =====
+  // Replace these with your public images (or upload via UI below).
+  let imageUrls = [
+    // sample placeholders (replace)
+    "https://i.imgur.com/0Z8Y3rK.jpeg",
+    "https://i.imgur.com/E0Jxk8p.jpeg",
+    "https://i.imgur.com/7oI0A2M.jpeg",
+    "https://i.imgur.com/2yQ0kB7.jpeg",
+    "https://i.imgur.com/DZ7s0kh.jpeg"
+  ];
+
+  // Music (replace with your mp3 URL). You can also press "Play Music" and it will play.
+  const musicUrl = "https://cdn.pixabay.com/download/audio/2022/03/15/audio_46a8c5a6cc.mp3?filename=relaxed-ambient-111707.mp3";
+
+  const MESSAGE = "I love you so much baby ♡";
+  const LINE_COUNT = 12;
+  const HEART_COUNT = 16;
+  const CARDS_BATCH = 5;
+
+  // ===== END CONFIG =====
+
+  // global three.js vars
+  let scene, camera, renderer, clock;
+  let cardGroup, textGroup, heartGroup, starGeo;
+  let running = true;
+
+  // audio
+  const audio = new Audio(musicUrl);
+  audio.loop = true;
+  let audioPlaying = false;
+
+  // UI elems
+  const playBtn = document.getElementById('playBtn');
+  const toggleBtn = document.getElementById('toggleBtn');
+  const muteBtn = document.getElementById('muteBtn');
+  const fileInput = document.getElementById('fileInput');
+  const uploadBtn = document.getElementById('uploadBtn');
+  const loadingEl = document.getElementById('loading');
+
+  // init
+  init();
+  animate();
+
+  function init(){
+    loadingEl.style.display = 'block';
+    // scene + camera
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(50, window.innerWidth/window.innerHeight, 1, 4000);
+    camera.position.set(0, 60, 420);
+
+    // renderer
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    // lights
+    const amb = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(amb);
+    const dir = new THREE.DirectionalLight(0xffc0e8, 0.6);
+    dir.position.set(0, 200, 200);
+    scene.add(dir);
+
+    // groups
+    cardGroup = new THREE.Group(); scene.add(cardGroup);
+    textGroup = new THREE.Group(); scene.add(textGroup);
+    heartGroup = new THREE.Group(); scene.add(heartGroup);
+
+    // stars (particles)
+    const stars = new THREE.BufferGeometry();
+    const starCount = 1200;
+    const positions = new Float32Array(starCount * 3);
+    for(let i=0;i<starCount;i++){
+      positions[i*3+0] = (Math.random() - 0.5) * 3000;
+      positions[i*3+1] = (Math.random() - 0.5) * 1600;
+      positions[i*3+2] = (Math.random() - 0.5) * 3000 - 400;
+    }
+    stars.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const starMat = new THREE.PointsMaterial({ color:0xffffff, size:1.6, transparent:true, opacity:0.9 });
+    const starPoints = new THREE.Points(stars, starMat);
+    scene.add(starPoints);
+
+    // create neon text sprites
+    for(let i=0;i<LINE_COUNT;i++){
+      const s = createTextSprite(MESSAGE, { size: rand(18, 44), glow: true });
+      // spread vertically and in z for depth
+      s.position.x = -window.innerWidth * 0.6 + Math.random() * window.innerWidth * 1.6;
+      s.position.y = rand(-120, 160);
+      s.position.z = rand(-200, 220);
+      s.userData.speed = rand(8, 24);
+      textGroup.add(s);
+    }
+
+    // hearts initial
+    for(let i=0;i<HEART_COUNT;i++){
+      spawnHeart(true);
+    }
+
+    // initial card wave
+    spawnCardWave();
+
+    // clock
+    clock = new THREE.Clock();
+
+    // events
+    window.addEventListener('resize', onResize);
+    document.addEventListener('click', e=> {
+      // spawn a focused card where clicked
+      const url = imageUrls[Math.floor(Math.random()*imageUrls.length)];
+      spawnCard(url, { focus:true });
+    });
+
+    // UI
+    playBtn.addEventListener('click', toggleMusic);
+    toggleBtn.addEventListener('click', ()=> {
+      running = !running;
+      toggleBtn.textContent = running ? 'Pause Animation' : 'Resume Animation';
+    });
+    muteBtn.addEventListener('click', ()=> {
+      audio.muted = !audio.muted;
+      muteBtn.textContent = audio.muted ? 'Unmute' : 'Mute';
+    });
+
+    uploadBtn.addEventListener('click', ()=> fileInput.click());
+    fileInput.addEventListener('change', handleFiles);
+
+    // hide loader after small delay
+    setTimeout(()=> loadingEl.style.display='none', 800);
+  }
+
+  function onResize(){
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  function animate(){
+    requestAnimationFrame(animate);
+    if(!clock) return;
+    const dt = clock.getDelta();
+
+    if(running){
+      // move text lines left->right and wrap
+      textGroup.children.forEach((s)=>{
+        s.position.x += (s.userData.speed * dt) * (window.innerWidth/1200);
+        if(s.position.x > window.innerWidth*0.9) s.position.x = -window.innerWidth*0.9;
+        // subtle bobbing
+        s.position.y += Math.sin((performance.now()*0.0004) + s.userData.seed) * 0.02;
+      });
+
+      // hearts animate upward
+      heartGroup.children.forEach((h,i)=>{
+        h.userData.age += dt*1000;
+        const p = h.userData.age / h.userData.dur;
+        h.position.y = h.userData.startY + (1 - p) * (window.innerHeight + 300) * -1; // go up
+        h.position.x = h.userData.startX + Math.sin(p*Math.PI*4) * 12;
+        h.material.opacity = 1 - Math.min(1, Math.max(0, (p-0.7)/0.3));
+        h.scale.setScalar(h.userData.scale * (1 + Math.sin(p*Math.PI)*0.06));
+        if(p >= 1){ // recycle
+          h.userData.age = 0;
+          h.userData.startY = rand(-50, window.innerHeight + 200);
+          h.userData.startX = rand(-window.innerWidth*0.5, window.innerWidth*1.5);
+          h.userData.dur = rand(4200, 11000);
+        }
+      });
+
+      // occasionally spawn new hearts
+      if(Math.random() < 0.016) spawnHeart();
+
+      // camera subtle float
+      camera.position.x = Math.sin(performance.now()*0.0004) * 24;
+      camera.position.y = 40 + Math.sin(performance.now()*0.0006) * 10;
+      camera.lookAt(0, 20, 0);
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  /* ----------------- helpers ----------------- */
+
+  // create canvas texture with rounded rect + image
+  function createCardTexture(imgUrl, size=512, radius=36){
+    // returns a Promise resolving to THREE.Texture
+    return new Promise((resolve)=>{
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.src = imgUrl;
+      img.onload = ()=>{
+        const canvas = document.createElement('canvas');
+        canvas.width = size; canvas.height = Math.round(size * (4/3)); // portrait ratio
+        const ctx = canvas.getContext('2d');
+        // rounded clip
+        roundRect(ctx, 0,0,canvas.width,canvas.height,radius);
+        ctx.clip();
+        // fill background (soft)
+        ctx.fillStyle = "#0f0f10";
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        // draw image with cover behavior
+        const imgRatio = img.width / img.height;
+        const canvasRatio = canvas.width / canvas.height;
+        let sx, sy, sw, sh;
+        if(imgRatio > canvasRatio){
+          // image wider -> crop sides
+          sh = img.height;
+          sw = sh * canvasRatio;
+          sx = (img.width - sw)/2; sy = 0;
+        } else {
+          sw = img.width;
+          sh = sw / canvasRatio;
+          sx = 0; sy = (img.height - sh)/2;
+        }
+        ctx.drawImage(img, sx,sy,sw,sh, 0,0,canvas.width,canvas.height);
+        // subtle overlay for neon glow effect
+        ctx.fillStyle = "rgba(0,0,0,0.12)";
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        // optional: light border
+        ctx.strokeStyle = "rgba(255,160,230,0.08)";
+        ctx.lineWidth = 6;
+        roundRectStroke(ctx, 3,3,canvas.width-6,canvas.height-6, radius-3);
+        // convert to texture
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.needsUpdate = true;
+        resolve(tex);
+      };
+      img.onerror = ()=>{
+        // fallback: plain color
+        const canvas = document.createElement('canvas');
+        canvas.width = size; canvas.height = Math.round(size*(4/3));
+        const ctx = canvas.getContext('2d');
+        roundRect(ctx,0,0,canvas.width,canvas.height, radius);
+        ctx.clip();
+        ctx.fillStyle = "#222";
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        const tex = new THREE.CanvasTexture(canvas);
+        resolve(tex);
+      };
+    });
+  }
+
+  function roundRect(ctx,x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+  function roundRectStroke(ctx,x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  // create text sprite (canvas based)
+  function createTextSprite(text, opts={}){
+    const size = opts.size || 36;
+    const glow = opts.glow !== undefined ? opts.glow : true;
+    const font = `${size}px "Helvetica Neue", Arial, sans-serif`;
+    const padding = 36;
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    // measure width
+    ctx.font = font;
+    const textWidth = Math.ceil(ctx.measureText(text).width);
+    canvas.width = textWidth + padding*2;
+    canvas.height = size + padding;
+    // draw glow by multiple outer stroked shadows
+    ctx.font = font;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const cx = padding;
+    const cy = canvas.height/2;
+    if(glow){
+      ctx.fillStyle = "rgba(255,180,230,0.02)";
+      for(let i=0;i<8;i++){
+        ctx.shadowColor = `rgba(255,140,200,${0.12 - i*0.012})`;
+        ctx.shadowBlur = 8 + i*6;
+        ctx.fillText(text, cx, cy);
+      }
+    }
+    // main text
+    ctx.shadowColor = 'rgba(0,0,0,0.0)';
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#fff';
+    ctx.fillText(text, cx, cy);
+    // bright stroke for neon edge
+    ctx.strokeStyle = 'rgba(255,200,230,0.25)';
+    ctx.lineWidth = 1;
+    ctx.strokeText(text, cx, cy);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    const mat = new THREE.SpriteMaterial({ map:tex, transparent:true, depthWrite:false });
+    const sp = new THREE.Sprite(mat);
+    const scale = (canvas.width / canvas.height) * (size * 0.12);
+    sp.scale.set(scale * 8, 8, 1);
+    sp.userData.seed = Math.random()*9999;
+    return sp;
+  }
+
+  // create heart sprite
+  function createHeartSprite(){
+    const size = 120;
+    const canvas = document.createElement('canvas');
+    canvas.width = size; canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    // draw heart path
+    ctx.fillStyle = "#ff4d6d";
+    ctx.beginPath();
+    const x = size/2, y = size/2;
+    ctx.moveTo(x, y+18);
+    ctx.bezierCurveTo(x+60, y-30, x+110, y+40, x, y+90);
+    ctx.bezierCurveTo(x-110, y+40, x-60, y-30, x, y+18);
+    ctx.closePath();
+    // drop shadow & glow
+    ctx.shadowColor = "rgba(255,77,109,0.55)";
+    ctx.shadowBlur = 20;
+    ctx.fill();
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    const mat = new THREE.SpriteMaterial({ map:tex, transparent:true });
+    const sp = new THREE.Sprite(mat);
+    sp.scale.set(24,24,1);
+    return sp;
+  }
+
+  // spawn a heart (re-uses)
+  function spawnHeart(initial=false){
+    const sp = createHeartSprite();
+    sp.position.set(rand(-window.innerWidth*0.5, window.innerWidth*1.5), rand(-100, window.innerHeight + 180), rand(-200, 220));
+    sp.userData = {
+      startX: sp.position.x,
+      startY: sp.position.y,
+      dur: rand(4200, 11000),
+      age: initial ? rand(0, 4000) : 0,
+      scale: rand(0.6,1.1)
+    };
+    sp.material.opacity = 0.9;
+    sp.scale.setScalar(sp.userData.scale * 0.9);
+    heartGroup.add(sp);
+    // ensure not too many hearts
+    if(heartGroup.children.length > 80) heartGroup.remove(heartGroup.children[0]);
+  }
+
+  // spawn a single card (plane) with texture
+  async function spawnCard(url, opts={}){
+    const tex = await createCardTexture(url, 512, 26);
+    const material = new THREE.MeshPhongMaterial({
+      map: tex,
+      transparent: true,
+      shininess: 14,
+      specular: new THREE.Color(0.18,0.05,0.06)
+    });
+    const aspect = (tex.image.width / tex.image.height) || (3/4);
+    const w = 120; const h = Math.round(w / aspect * 1.0);
+    const geo = new THREE.PlaneGeometry(w, h);
+    const mesh = new THREE.Mesh(geo, material);
+
+    // starting pos above view
+    const startX = rand(-window.innerWidth*0.25, window.innerWidth*0.25);
+    const startZ = rand(-220, 260);
+    mesh.position.set(startX, rand(280, 480), startZ);
+    mesh.rotation.y = rand(-0.3, 0.3);
+    mesh.userData = {
+      vx: rand(-30, 30),
+      vy: rand(-120, -40),
+      vz: rand(-6, 6),
+      tilt: rand(-0.12, 0.12),
+      life: rand(12, 25),
+      age: 0,
+      focus: opts.focus || false
+    };
+    // subtle border glow using sprite behind card
+    const glow = createGlowSprite(w*1.1, h*1.1);
+    glow.position.copy(mesh.position);
+    glow.position.z = mesh.position.z - 8;
+    glow.material.opacity = 0.18;
+    cardGroup.add(glow);
+    cardGroup.add(mesh);
+
+    // animate via requestAnimationFrame loop - we will not create separate loop,
+    // instead we simulate in a timeout here (simple)
+    let start = performance.now();
+    function step(t){
+      const dt = (t - start) / 1000;
+      start = t;
+      const s = mesh.userData;
+      if(!running) { requestAnimationFrame(step); return; }
+      s.age += dt;
+      // position update: fall down slowly and drift horizontally
+      mesh.position.y += s.vy * dt;
+      mesh.position.x += s.vx * dt * 0.02;
+      mesh.position.z += Math.sin(s.age) * 0.6 * s.vz;
+      mesh.rotation.z = Math.sin(s.age*0.6) * 0.06 + s.tilt;
+      // fade in/out
+      const lifeP = s.age / s.life;
+      mesh.material.opacity = lifeP < 0.08 ? lifeP/0.08 : (lifeP > 0.92 ? 1 - (lifeP-0.92)/0.08 : 1);
+      glow.material.opacity = mesh.material.opacity * 0.12;
+      glow.position.x = mesh.position.x; glow.position.y = mesh.position.y; glow.position.z = mesh.position.z - 8;
+
+      if(mesh.position.y < -220 || lifeP > 1.02){
+        // remove
+        mesh.geometry.dispose();
+        mesh.material.map && (mesh.material.map.dispose && mesh.material.map.dispose());
+        mesh.material.dispose();
+        cardGroup.remove(mesh);
+        cardGroup.remove(glow);
+        return;
+      }
+      requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
+
+  function createGlowSprite(w,h){
+    const size = Math.max(128, Math.round(Math.max(w,h)));
+    const canvas = document.createElement('canvas');
+    canvas.width = size; canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const grd = ctx.createRadialGradient(size/2, size/2, 0, size/2, size/2, size/1.6);
+    grd.addColorStop(0, "rgba(255,120,180,0.35)");
+    grd.addColorStop(0.5, "rgba(255,120,180,0.06)");
+    grd.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = grd;
+    ctx.fillRect(0,0,size,size);
+    const tex = new THREE.CanvasTexture(canvas);
+    const mat = new THREE.SpriteMaterial({ map:tex, blending: THREE.AdditiveBlending, transparent:true, depthWrite:false });
+    const spr = new THREE.Sprite(mat);
+    spr.scale.set(w, h, 1);
+    return spr;
+  }
+
+  // spawn wave of cards
+  function spawnCardWave(){
+    for(let i=0;i<CARDS_BATCH;i++){
+      const url = imageUrls[(Date.now() + i) % imageUrls.length];
+      setTimeout(()=> spawnCard(url), i * rand(200, 900));
+    }
+    setTimeout(spawnCardWave, 9000 + Math.random()*5000);
+  }
+
+  // random helper
+  function rand(a,b){ return a + Math.random()*(b-a); }
+
+  // toggle music
+  function toggleMusic(){
+    if(!audioPlaying){
+      audio.play().catch(()=>{ /* autoplay blocked - user click required */});
+      playBtn.textContent = 'Pause Music';
+      audioPlaying = true;
+    } else {
+      audio.pause();
+      playBtn.textContent = 'Play Music';
+      audioPlaying = false;
+    }
+  }
+
+  // handle file uploads to add images
+  function handleFiles(e){
+    const files = e.target.files;
+    if(!files || files.length===0) return;
+    const newUrls = [];
+    // read files as data URLs
+    let loaded = 0;
+    loadingEl.style.display = 'block';
+    for(let i=0;i<files.length;i++){
+      const f = files[i];
+      const reader = new FileReader();
+      reader.onload = function(ev){
+        imageUrls.push(ev.target.result);
+        loaded++;
+        if(loaded === files.length){
+          loadingEl.style.display = 'none';
+        }
+      };
+      reader.readAsDataURL(f);
+    }
+  }
+
+  // UI helper: uploadBtn label
+  uploadBtn.addEventListener('click', ()=> fileInput.click());
+
+  // allow drag-and-drop of images
+  window.addEventListener('dragover', e=> e.preventDefault());
+  window.addEventListener('drop', e=>{
+    e.preventDefault();
+    const files = e.dataTransfer.files;
+    if(files && files.length){
+      fileInput.files = files;
+      handleFiles({ target: fileInput });
+    }
+  });
+
+  // small utility to spawn extra hearts over time
+  setInterval(()=> {
+    if(Math.random() < 0.5) spawnHeart();
+  }, 800);
+
+  </script>
+</body>
+</html><!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>I love you — 3D Gallery</title>
+<style>
+  :root{
+    --bg1:#040014;
+    --bg2:#16032b;
+    --neon: #ffb3e6;
+    --accent: #ff66b3;
+    --heart:#ff4d6d;
+  }
+  html,body{height:100%;margin:0}
+  body{
+    background: radial-gradient(1200px 600px at 10% 10%, rgba(255,100,200,.04), transparent 15%),
+                radial-gradient(1000px 500px at 90% 90%, rgba(100,80,255,.03), transparent 15%),
+                linear-gradient(180deg,var(--bg1),var(--bg2));
+    overflow:hidden;
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    color:white;
+  }
+  #ui {
+    position: fixed; left: 16px; bottom: 16px; z-index: 20;
+    display:flex; gap:12px; align-items:center;
+    background: linear-gradient(180deg, rgba(0,0,0,.35), rgba(0,0,0,.25));
+    border-radius: 12px; padding: 8px 12px; backdrop-filter: blur(6px);
+    box-shadow: 0 6px 20px rgba(0,0,0,.6);
+  }
+  #ui button{
+    background: var(--accent); color:#fff; border:0; padding:8px 12px; border-radius:8px;
+    cursor:pointer; font-weight:600;
+  }
+  #ui input[type=file]{display:none}
+  #title {
+    position: fixed; left: 50%; transform: translateX(-50%); top: 18px; z-index:20;
+    font-weight:700; letter-spacing:.6px; color:var(--neon); text-shadow:0 0 10px rgba(255,160,230,.8);
+    pointer-events:none;
+  }
+  /* small help */
+  #help { position: fixed; right: 14px; bottom: 14px; z-index:20; color: rgba(255,255,255,.75); font-size:13px; }
+  /* loader */
+  #loading { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index:30; }
+</style>
+</head>
+<body>
+  <div id="title">I love you so much baby ♡</div>
+
+  <div id="ui">
+    <button id="playBtn">Play Music</button>
+    <button id="toggleBtn">Pause Animation</button>
+    <label style="display:inline-flex;align-items:center;gap:8px;">
+      <input id="fileInput" type="file" accept="image/*" multiple />
+      <button id="uploadBtn" type="button">Upload Images</button>
+    </label>
+    <button id="muteBtn">Mute</button>
+  </div>
+
+  <div id="help">Click anywhere to spawn a card • Tap controls to change music / images</div>
+  <div id="loading">Loading…</div>
+
+  <!-- three.js from CDN -->
+  <script src="https://unpkg.com/three@0.156.0/build/three.min.js"></script>
+  <script>
+  /************************************************************************
+   * Professional single-file Three.js scene:
+   * - 3D "cards" with rounded-corner canvas textures (images)
+   * - neon text sprites
+   * - heart sprites
+   * - music playback (HTMLAudioElement) + basic controls
+   *
+   * Usage:
+   * - Replace imageUrls[] with your public image links OR upload via UI.
+   * - Replace musicUrl with your mp3 link (public).
+   * - Deploy index.html to Netlify / Vercel / GitHub Pages.
+   ************************************************************************/
+
+  // ===== CONFIG =====
+  // Replace these with your public images (or upload via UI below).
+  let imageUrls = [
+    // sample placeholders (replace)
+    "https://i.imgur.com/0Z8Y3rK.jpeg",
+    "https://i.imgur.com/E0Jxk8p.jpeg",
+    "https://i.imgur.com/7oI0A2M.jpeg",
+    "https://i.imgur.com/2yQ0kB7.jpeg",
+    "https://i.imgur.com/DZ7s0kh.jpeg"
+  ];
+
+  // Music (replace with your mp3 URL). You can also press "Play Music" and it will play.
+  const musicUrl = "https://cdn.pixabay.com/download/audio/2022/03/15/audio_46a8c5a6cc.mp3?filename=relaxed-ambient-111707.mp3";
+
+  const MESSAGE = "I love you so much baby ♡";
+  const LINE_COUNT = 12;
+  const HEART_COUNT = 16;
+  const CARDS_BATCH = 5;
+
+  // ===== END CONFIG =====
+
+  // global three.js vars
+  let scene, camera, renderer, clock;
+  let cardGroup, textGroup, heartGroup, starGeo;
+  let running = true;
+
+  // audio
+  const audio = new Audio(musicUrl);
+  audio.loop = true;
+  let audioPlaying = false;
+
+  // UI elems
+  const playBtn = document.getElementById('playBtn');
+  const toggleBtn = document.getElementById('toggleBtn');
+  const muteBtn = document.getElementById('muteBtn');
+  const fileInput = document.getElementById('fileInput');
+  const uploadBtn = document.getElementById('uploadBtn');
+  const loadingEl = document.getElementById('loading');
+
+  // init
+  init();
+  animate();
+
+  function init(){
+    loadingEl.style.display = 'block';
+    // scene + camera
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(50, window.innerWidth/window.innerHeight, 1, 4000);
+    camera.position.set(0, 60, 420);
+
+    // renderer
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    // lights
+    const amb = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(amb);
+    const dir = new THREE.DirectionalLight(0xffc0e8, 0.6);
+    dir.position.set(0, 200, 200);
+    scene.add(dir);
+
+    // groups
+    cardGroup = new THREE.Group(); scene.add(cardGroup);
+    textGroup = new THREE.Group(); scene.add(textGroup);
+    heartGroup = new THREE.Group(); scene.add(heartGroup);
+
+    // stars (particles)
+    const stars = new THREE.BufferGeometry();
+    const starCount = 1200;
+    const positions = new Float32Array(starCount * 3);
+    for(let i=0;i<starCount;i++){
+      positions[i*3+0] = (Math.random() - 0.5) * 3000;
+      positions[i*3+1] = (Math.random() - 0.5) * 1600;
+      positions[i*3+2] = (Math.random() - 0.5) * 3000 - 400;
+    }
+    stars.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const starMat = new THREE.PointsMaterial({ color:0xffffff, size:1.6, transparent:true, opacity:0.9 });
+    const starPoints = new THREE.Points(stars, starMat);
+    scene.add(starPoints);
+
+    // create neon text sprites
+    for(let i=0;i<LINE_COUNT;i++){
+      const s = createTextSprite(MESSAGE, { size: rand(18, 44), glow: true });
+      // spread vertically and in z for depth
+      s.position.x = -window.innerWidth * 0.6 + Math.random() * window.innerWidth * 1.6;
+      s.position.y = rand(-120, 160);
+      s.position.z = rand(-200, 220);
+      s.userData.speed = rand(8, 24);
+      textGroup.add(s);
+    }
+
+    // hearts initial
+    for(let i=0;i<HEART_COUNT;i++){
+      spawnHeart(true);
+    }
+
+    // initial card wave
+    spawnCardWave();
+
+    // clock
+    clock = new THREE.Clock();
+
+    // events
+    window.addEventListener('resize', onResize);
+    document.addEventListener('click', e=> {
+      // spawn a focused card where clicked
+      const url = imageUrls[Math.floor(Math.random()*imageUrls.length)];
+      spawnCard(url, { focus:true });
+    });
+
+    // UI
+    playBtn.addEventListener('click', toggleMusic);
+    toggleBtn.addEventListener('click', ()=> {
+      running = !running;
+      toggleBtn.textContent = running ? 'Pause Animation' : 'Resume Animation';
+    });
+    muteBtn.addEventListener('click', ()=> {
+      audio.muted = !audio.muted;
+      muteBtn.textContent = audio.muted ? 'Unmute' : 'Mute';
+    });
+
+    uploadBtn.addEventListener('click', ()=> fileInput.click());
+    fileInput.addEventListener('change', handleFiles);
+
+    // hide loader after small delay
+    setTimeout(()=> loadingEl.style.display='none', 800);
+  }
+
+  function onResize(){
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  function animate(){
+    requestAnimationFrame(animate);
+    if(!clock) return;
+    const dt = clock.getDelta();
+
+    if(running){
+      // move text lines left->right and wrap
+      textGroup.children.forEach((s)=>{
+        s.position.x += (s.userData.speed * dt) * (window.innerWidth/1200);
+        if(s.position.x > window.innerWidth*0.9) s.position.x = -window.innerWidth*0.9;
+        // subtle bobbing
+        s.position.y += Math.sin((performance.now()*0.0004) + s.userData.seed) * 0.02;
+      });
+
+      // hearts animate upward
+      heartGroup.children.forEach((h,i)=>{
+        h.userData.age += dt*1000;
+        const p = h.userData.age / h.userData.dur;
+        h.position.y = h.userData.startY + (1 - p) * (window.innerHeight + 300) * -1; // go up
+        h.position.x = h.userData.startX + Math.sin(p*Math.PI*4) * 12;
+        h.material.opacity = 1 - Math.min(1, Math.max(0, (p-0.7)/0.3));
+        h.scale.setScalar(h.userData.scale * (1 + Math.sin(p*Math.PI)*0.06));
+        if(p >= 1){ // recycle
+          h.userData.age = 0;
+          h.userData.startY = rand(-50, window.innerHeight + 200);
+          h.userData.startX = rand(-window.innerWidth*0.5, window.innerWidth*1.5);
+          h.userData.dur = rand(4200, 11000);
+        }
+      });
+
+      // occasionally spawn new hearts
+      if(Math.random() < 0.016) spawnHeart();
+
+      // camera subtle float
+      camera.position.x = Math.sin(performance.now()*0.0004) * 24;
+      camera.position.y = 40 + Math.sin(performance.now()*0.0006) * 10;
+      camera.lookAt(0, 20, 0);
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  /* ----------------- helpers ----------------- */
+
+  // create canvas texture with rounded rect + image
+  function createCardTexture(imgUrl, size=512, radius=36){
+    // returns a Promise resolving to THREE.Texture
+    return new Promise((resolve)=>{
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.src = imgUrl;
+      img.onload = ()=>{
+        const canvas = document.createElement('canvas');
+        canvas.width = size; canvas.height = Math.round(size * (4/3)); // portrait ratio
+        const ctx = canvas.getContext('2d');
+        // rounded clip
+        roundRect(ctx, 0,0,canvas.width,canvas.height,radius);
+        ctx.clip();
+        // fill background (soft)
+        ctx.fillStyle = "#0f0f10";
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        // draw image with cover behavior
+        const imgRatio = img.width / img.height;
+        const canvasRatio = canvas.width / canvas.height;
+        let sx, sy, sw, sh;
+        if(imgRatio > canvasRatio){
+          // image wider -> crop sides
+          sh = img.height;
+          sw = sh * canvasRatio;
+          sx = (img.width - sw)/2; sy = 0;
+        } else {
+          sw = img.width;
+          sh = sw / canvasRatio;
+          sx = 0; sy = (img.height - sh)/2;
+        }
+        ctx.drawImage(img, sx,sy,sw,sh, 0,0,canvas.width,canvas.height);
+        // subtle overlay for neon glow effect
+        ctx.fillStyle = "rgba(0,0,0,0.12)";
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        // optional: light border
+        ctx.strokeStyle = "rgba(255,160,230,0.08)";
+        ctx.lineWidth = 6;
+        roundRectStroke(ctx, 3,3,canvas.width-6,canvas.height-6, radius-3);
+        // convert to texture
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.needsUpdate = true;
+        resolve(tex);
+      };
+      img.onerror = ()=>{
+        // fallback: plain color
+        const canvas = document.createElement('canvas');
+        canvas.width = size; canvas.height = Math.round(size*(4/3));
+        const ctx = canvas.getContext('2d');
+        roundRect(ctx,0,0,canvas.width,canvas.height, radius);
+        ctx.clip();
+        ctx.fillStyle = "#222";
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        const tex = new THREE.CanvasTexture(canvas);
+        resolve(tex);
+      };
+    });
+  }
+
+  function roundRect(ctx,x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+  function roundRectStroke(ctx,x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  // create text sprite (canvas based)
+  function createTextSprite(text, opts={}){
+    const size = opts.size || 36;
+    const glow = opts.glow !== undefined ? opts.glow : true;
+    const font = `${size}px "Helvetica Neue", Arial, sans-serif`;
+    const padding = 36;
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    // measure width
+    ctx.font = font;
+    const textWidth = Math.ceil(ctx.measureText(text).width);
+    canvas.width = textWidth + padding*2;
+    canvas.height = size + padding;
+    // draw glow by multiple outer stroked shadows
+    ctx.font = font;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const cx = padding;
+    const cy = canvas.height/2;
+    if(glow){
+      ctx.fillStyle = "rgba(255,180,230,0.02)";
+      for(let i=0;i<8;i++){
+        ctx.shadowColor = `rgba(255,140,200,${0.12 - i*0.012})`;
+        ctx.shadowBlur = 8 + i*6;
+        ctx.fillText(text, cx, cy);
+      }
+    }
+    // main text
+    ctx.shadowColor = 'rgba(0,0,0,0.0)';
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#fff';
+    ctx.fillText(text, cx, cy);
+    // bright stroke for neon edge
+    ctx.strokeStyle = 'rgba(255,200,230,0.25)';
+    ctx.lineWidth = 1;
+    ctx.strokeText(text, cx, cy);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    const mat = new THREE.SpriteMaterial({ map:tex, transparent:true, depthWrite:false });
+    const sp = new THREE.Sprite(mat);
+    const scale = (canvas.width / canvas.height) * (size * 0.12);
+    sp.scale.set(scale * 8, 8, 1);
+    sp.userData.seed = Math.random()*9999;
+    return sp;
+  }
+
+  // create heart sprite
+  function createHeartSprite(){
+    const size = 120;
+    const canvas = document.createElement('canvas');
+    canvas.width = size; canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    // draw heart path
+    ctx.fillStyle = "#ff4d6d";
+    ctx.beginPath();
+    const x = size/2, y = size/2;
+    ctx.moveTo(x, y+18);
+    ctx.bezierCurveTo(x+60, y-30, x+110, y+40, x, y+90);
+    ctx.bezierCurveTo(x-110, y+40, x-60, y-30, x, y+18);
+    ctx.closePath();
+    // drop shadow & glow
+    ctx.shadowColor = "rgba(255,77,109,0.55)";
+    ctx.shadowBlur = 20;
+    ctx.fill();
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    const mat = new THREE.SpriteMaterial({ map:tex, transparent:true });
+    const sp = new THREE.Sprite(mat);
+    sp.scale.set(24,24,1);
+    return sp;
+  }
+
+  // spawn a heart (re-uses)
+  function spawnHeart(initial=false){
+    const sp = createHeartSprite();
+    sp.position.set(rand(-window.innerWidth*0.5, window.innerWidth*1.5), rand(-100, window.innerHeight + 180), rand(-200, 220));
+    sp.userData = {
+      startX: sp.position.x,
+      startY: sp.position.y,
+      dur: rand(4200, 11000),
+      age: initial ? rand(0, 4000) : 0,
+      scale: rand(0.6,1.1)
+    };
+    sp.material.opacity = 0.9;
+    sp.scale.setScalar(sp.userData.scale * 0.9);
+    heartGroup.add(sp);
+    // ensure not too many hearts
+    if(heartGroup.children.length > 80) heartGroup.remove(heartGroup.children[0]);
+  }
+
+  // spawn a single card (plane) with texture
+  async function spawnCard(url, opts={}){
+    const tex = await createCardTexture(url, 512, 26);
+    const material = new THREE.MeshPhongMaterial({
+      map: tex,
+      transparent: true,
+      shininess: 14,
+      specular: new THREE.Color(0.18,0.05,0.06)
+    });
+    const aspect = (tex.image.width / tex.image.height) || (3/4);
+    const w = 120; const h = Math.round(w / aspect * 1.0);
+    const geo = new THREE.PlaneGeometry(w, h);
+    const mesh = new THREE.Mesh(geo, material);
+
+    // starting pos above view
+    const startX = rand(-window.innerWidth*0.25, window.innerWidth*0.25);
+    const startZ = rand(-220, 260);
+    mesh.position.set(startX, rand(280, 480), startZ);
+    mesh.rotation.y = rand(-0.3, 0.3);
+    mesh.userData = {
+      vx: rand(-30, 30),
+      vy: rand(-120, -40),
+      vz: rand(-6, 6),
+      tilt: rand(-0.12, 0.12),
+      life: rand(12, 25),
+      age: 0,
+      focus: opts.focus || false
+    };
+    // subtle border glow using sprite behind card
+    const glow = createGlowSprite(w*1.1, h*1.1);
+    glow.position.copy(mesh.position);
+    glow.position.z = mesh.position.z - 8;
+    glow.material.opacity = 0.18;
+    cardGroup.add(glow);
+    cardGroup.add(mesh);
+
+    // animate via requestAnimationFrame loop - we will not create separate loop,
+    // instead we simulate in a timeout here (simple)
+    let start = performance.now();
+    function step(t){
+      const dt = (t - start) / 1000;
+      start = t;
+      const s = mesh.userData;
+      if(!running) { requestAnimationFrame(step); return; }
+      s.age += dt;
+      // position update: fall down slowly and drift horizontally
+      mesh.position.y += s.vy * dt;
+      mesh.position.x += s.vx * dt * 0.02;
+      mesh.position.z += Math.sin(s.age) * 0.6 * s.vz;
+      mesh.rotation.z = Math.sin(s.age*0.6) * 0.06 + s.tilt;
+      // fade in/out
+      const lifeP = s.age / s.life;
+      mesh.material.opacity = lifeP < 0.08 ? lifeP/0.08 : (lifeP > 0.92 ? 1 - (lifeP-0.92)/0.08 : 1);
+      glow.material.opacity = mesh.material.opacity * 0.12;
+      glow.position.x = mesh.position.x; glow.position.y = mesh.position.y; glow.position.z = mesh.position.z - 8;
+
+      if(mesh.position.y < -220 || lifeP > 1.02){
+        // remove
+        mesh.geometry.dispose();
+        mesh.material.map && (mesh.material.map.dispose && mesh.material.map.dispose());
+        mesh.material.dispose();
+        cardGroup.remove(mesh);
+        cardGroup.remove(glow);
+        return;
+      }
+      requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
+
+  function createGlowSprite(w,h){
+    const size = Math.max(128, Math.round(Math.max(w,h)));
+    const canvas = document.createElement('canvas');
+    canvas.width = size; canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const grd = ctx.createRadialGradient(size/2, size/2, 0, size/2, size/2, size/1.6);
+    grd.addColorStop(0, "rgba(255,120,180,0.35)");
+    grd.addColorStop(0.5, "rgba(255,120,180,0.06)");
+    grd.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = grd;
+    ctx.fillRect(0,0,size,size);
+    const tex = new THREE.CanvasTexture(canvas);
+    const mat = new THREE.SpriteMaterial({ map:tex, blending: THREE.AdditiveBlending, transparent:true, depthWrite:false });
+    const spr = new THREE.Sprite(mat);
+    spr.scale.set(w, h, 1);
+    return spr;
+  }
+
+  // spawn wave of cards
+  function spawnCardWave(){
+    for(let i=0;i<CARDS_BATCH;i++){
+      const url = imageUrls[(Date.now() + i) % imageUrls.length];
+      setTimeout(()=> spawnCard(url), i * rand(200, 900));
+    }
+    setTimeout(spawnCardWave, 9000 + Math.random()*5000);
+  }
+
+  // random helper
+  function rand(a,b){ return a + Math.random()*(b-a); }
+
+  // toggle music
+  function toggleMusic(){
+    if(!audioPlaying){
+      audio.play().catch(()=>{ /* autoplay blocked - user click required */});
+      playBtn.textContent = 'Pause Music';
+      audioPlaying = true;
+    } else {
+      audio.pause();
+      playBtn.textContent = 'Play Music';
+      audioPlaying = false;
+    }
+  }
+
+  // handle file uploads to add images
+  function handleFiles(e){
+    const files = e.target.files;
+    if(!files || files.length===0) return;
+    const newUrls = [];
+    // read files as data URLs
+    let loaded = 0;
+    loadingEl.style.display = 'block';
+    for(let i=0;i<files.length;i++){
+      const f = files[i];
+      const reader = new FileReader();
+      reader.onload = function(ev){
+        imageUrls.push(ev.target.result);
+        loaded++;
+        if(loaded === files.length){
+          loadingEl.style.display = 'none';
+        }
+      };
+      reader.readAsDataURL(f);
+    }
+  }
+
+  // UI helper: uploadBtn label
+  uploadBtn.addEventListener('click', ()=> fileInput.click());
+
+  // allow drag-and-drop of images
+  window.addEventListener('dragover', e=> e.preventDefault());
+  window.addEventListener('drop', e=>{
+    e.preventDefault();
+    const files = e.dataTransfer.files;
+    if(files && files.length){
+      fileInput.files = files;
+      handleFiles({ target: fileInput });
+    }
+  });
+
+  // small utility to spawn extra hearts over time
+  setInterval(()=> {
+    if(Math.random() < 0.5) spawnHeart();
+  }, 800);
+
+  </script>
+</body>
+</html><!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>I love you — 3D Gallery</title>
+<style>
+  :root{
+    --bg1:#040014;
+    --bg2:#16032b;
+    --neon: #ffb3e6;
+    --accent: #ff66b3;
+    --heart:#ff4d6d;
+  }
+  html,body{height:100%;margin:0}
+  body{
+    background: radial-gradient(1200px 600px at 10% 10%, rgba(255,100,200,.04), transparent 15%),
+                radial-gradient(1000px 500px at 90% 90%, rgba(100,80,255,.03), transparent 15%),
+                linear-gradient(180deg,var(--bg1),var(--bg2));
+    overflow:hidden;
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    color:white;
+  }
+  #ui {
+    position: fixed; left: 16px; bottom: 16px; z-index: 20;
+    display:flex; gap:12px; align-items:center;
+    background: linear-gradient(180deg, rgba(0,0,0,.35), rgba(0,0,0,.25));
+    border-radius: 12px; padding: 8px 12px; backdrop-filter: blur(6px);
+    box-shadow: 0 6px 20px rgba(0,0,0,.6);
+  }
+  #ui button{
+    background: var(--accent); color:#fff; border:0; padding:8px 12px; border-radius:8px;
+    cursor:pointer; font-weight:600;
+  }
+  #ui input[type=file]{display:none}
+  #title {
+    position: fixed; left: 50%; transform: translateX(-50%); top: 18px; z-index:20;
+    font-weight:700; letter-spacing:.6px; color:var(--neon); text-shadow:0 0 10px rgba(255,160,230,.8);
+    pointer-events:none;
+  }
+  /* small help */
+  #help { position: fixed; right: 14px; bottom: 14px; z-index:20; color: rgba(255,255,255,.75); font-size:13px; }
+  /* loader */
+  #loading { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index:30; }
+</style>
+</head>
+<body>
+  <div id="title">I love you so much baby ♡</div>
+
+  <div id="ui">
+    <button id="playBtn">Play Music</button>
+    <button id="toggleBtn">Pause Animation</button>
+    <label style="display:inline-flex;align-items:center;gap:8px;">
+      <input id="fileInput" type="file" accept="image/*" multiple />
+      <button id="uploadBtn" type="button">Upload Images</button>
+    </label>
+    <button id="muteBtn">Mute</button>
+  </div>
+
+  <div id="help">Click anywhere to spawn a card • Tap controls to change music / images</div>
+  <div id="loading">Loading…</div>
+
+  <!-- three.js from CDN -->
+  <script src="https://unpkg.com/three@0.156.0/build/three.min.js"></script>
+  <script>
+  /************************************************************************
+   * Professional single-file Three.js scene:
+   * - 3D "cards" with rounded-corner canvas textures (images)
+   * - neon text sprites
+   * - heart sprites
+   * - music playback (HTMLAudioElement) + basic controls
+   *
+   * Usage:
+   * - Replace imageUrls[] with your public image links OR upload via UI.
+   * - Replace musicUrl with your mp3 link (public).
+   * - Deploy index.html to Netlify / Vercel / GitHub Pages.
+   ************************************************************************/
+
+  // ===== CONFIG =====
+  // Replace these with your public images (or upload via UI below).
+  let imageUrls = [
+    // sample placeholders (replace)
+    "https://i.imgur.com/0Z8Y3rK.jpeg",
+    "https://i.imgur.com/E0Jxk8p.jpeg",
+    "https://i.imgur.com/7oI0A2M.jpeg",
+    "https://i.imgur.com/2yQ0kB7.jpeg",
+    "https://i.imgur.com/DZ7s0kh.jpeg"
+  ];
+
+  // Music (replace with your mp3 URL). You can also press "Play Music" and it will play.
+  const musicUrl = "https://cdn.pixabay.com/download/audio/2022/03/15/audio_46a8c5a6cc.mp3?filename=relaxed-ambient-111707.mp3";
+
+  const MESSAGE = "I love you so much baby ♡";
+  const LINE_COUNT = 12;
+  const HEART_COUNT = 16;
+  const CARDS_BATCH = 5;
+
+  // ===== END CONFIG =====
+
+  // global three.js vars
+  let scene, camera, renderer, clock;
+  let cardGroup, textGroup, heartGroup, starGeo;
+  let running = true;
+
+  // audio
+  const audio = new Audio(musicUrl);
+  audio.loop = true;
+  let audioPlaying = false;
+
+  // UI elems
+  const playBtn = document.getElementById('playBtn');
+  const toggleBtn = document.getElementById('toggleBtn');
+  const muteBtn = document.getElementById('muteBtn');
+  const fileInput = document.getElementById('fileInput');
+  const uploadBtn = document.getElementById('uploadBtn');
+  const loadingEl = document.getElementById('loading');
+
+  // init
+  init();
+  animate();
+
+  function init(){
+    loadingEl.style.display = 'block';
+    // scene + camera
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(50, window.innerWidth/window.innerHeight, 1, 4000);
+    camera.position.set(0, 60, 420);
+
+    // renderer
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    // lights
+    const amb = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(amb);
+    const dir = new THREE.DirectionalLight(0xffc0e8, 0.6);
+    dir.position.set(0, 200, 200);
+    scene.add(dir);
+
+    // groups
+    cardGroup = new THREE.Group(); scene.add(cardGroup);
+    textGroup = new THREE.Group(); scene.add(textGroup);
+    heartGroup = new THREE.Group(); scene.add(heartGroup);
+
+    // stars (particles)
+    const stars = new THREE.BufferGeometry();
+    const starCount = 1200;
+    const positions = new Float32Array(starCount * 3);
+    for(let i=0;i<starCount;i++){
+      positions[i*3+0] = (Math.random() - 0.5) * 3000;
+      positions[i*3+1] = (Math.random() - 0.5) * 1600;
+      positions[i*3+2] = (Math.random() - 0.5) * 3000 - 400;
+    }
+    stars.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const starMat = new THREE.PointsMaterial({ color:0xffffff, size:1.6, transparent:true, opacity:0.9 });
+    const starPoints = new THREE.Points(stars, starMat);
+    scene.add(starPoints);
+
+    // create neon text sprites
+    for(let i=0;i<LINE_COUNT;i++){
+      const s = createTextSprite(MESSAGE, { size: rand(18, 44), glow: true });
+      // spread vertically and in z for depth
+      s.position.x = -window.innerWidth * 0.6 + Math.random() * window.innerWidth * 1.6;
+      s.position.y = rand(-120, 160);
+      s.position.z = rand(-200, 220);
+      s.userData.speed = rand(8, 24);
+      textGroup.add(s);
+    }
+
+    // hearts initial
+    for(let i=0;i<HEART_COUNT;i++){
+      spawnHeart(true);
+    }
+
+    // initial card wave
+    spawnCardWave();
+
+    // clock
+    clock = new THREE.Clock();
+
+    // events
+    window.addEventListener('resize', onResize);
+    document.addEventListener('click', e=> {
+      // spawn a focused card where clicked
+      const url = imageUrls[Math.floor(Math.random()*imageUrls.length)];
+      spawnCard(url, { focus:true });
+    });
+
+    // UI
+    playBtn.addEventListener('click', toggleMusic);
+    toggleBtn.addEventListener('click', ()=> {
+      running = !running;
+      toggleBtn.textContent = running ? 'Pause Animation' : 'Resume Animation';
+    });
+    muteBtn.addEventListener('click', ()=> {
+      audio.muted = !audio.muted;
+      muteBtn.textContent = audio.muted ? 'Unmute' : 'Mute';
+    });
+
+    uploadBtn.addEventListener('click', ()=> fileInput.click());
+    fileInput.addEventListener('change', handleFiles);
+
+    // hide loader after small delay
+    setTimeout(()=> loadingEl.style.display='none', 800);
+  }
+
+  function onResize(){
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  function animate(){
+    requestAnimationFrame(animate);
+    if(!clock) return;
+    const dt = clock.getDelta();
+
+    if(running){
+      // move text lines left->right and wrap
+      textGroup.children.forEach((s)=>{
+        s.position.x += (s.userData.speed * dt) * (window.innerWidth/1200);
+        if(s.position.x > window.innerWidth*0.9) s.position.x = -window.innerWidth*0.9;
+        // subtle bobbing
+        s.position.y += Math.sin((performance.now()*0.0004) + s.userData.seed) * 0.02;
+      });
+
+      // hearts animate upward
+      heartGroup.children.forEach((h,i)=>{
+        h.userData.age += dt*1000;
+        const p = h.userData.age / h.userData.dur;
+        h.position.y = h.userData.startY + (1 - p) * (window.innerHeight + 300) * -1; // go up
+        h.position.x = h.userData.startX + Math.sin(p*Math.PI*4) * 12;
+        h.material.opacity = 1 - Math.min(1, Math.max(0, (p-0.7)/0.3));
+        h.scale.setScalar(h.userData.scale * (1 + Math.sin(p*Math.PI)*0.06));
+        if(p >= 1){ // recycle
+          h.userData.age = 0;
+          h.userData.startY = rand(-50, window.innerHeight + 200);
+          h.userData.startX = rand(-window.innerWidth*0.5, window.innerWidth*1.5);
+          h.userData.dur = rand(4200, 11000);
+        }
+      });
+
+      // occasionally spawn new hearts
+      if(Math.random() < 0.016) spawnHeart();
+
+      // camera subtle float
+      camera.position.x = Math.sin(performance.now()*0.0004) * 24;
+      camera.position.y = 40 + Math.sin(performance.now()*0.0006) * 10;
+      camera.lookAt(0, 20, 0);
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  /* ----------------- helpers ----------------- */
+
+  // create canvas texture with rounded rect + image
+  function createCardTexture(imgUrl, size=512, radius=36){
+    // returns a Promise resolving to THREE.Texture
+    return new Promise((resolve)=>{
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.src = imgUrl;
+      img.onload = ()=>{
+        const canvas = document.createElement('canvas');
+        canvas.width = size; canvas.height = Math.round(size * (4/3)); // portrait ratio
+        const ctx = canvas.getContext('2d');
+        // rounded clip
+        roundRect(ctx, 0,0,canvas.width,canvas.height,radius);
+        ctx.clip();
+        // fill background (soft)
+        ctx.fillStyle = "#0f0f10";
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        // draw image with cover behavior
+        const imgRatio = img.width / img.height;
+        const canvasRatio = canvas.width / canvas.height;
+        let sx, sy, sw, sh;
+        if(imgRatio > canvasRatio){
+          // image wider -> crop sides
+          sh = img.height;
+          sw = sh * canvasRatio;
+          sx = (img.width - sw)/2; sy = 0;
+        } else {
+          sw = img.width;
+          sh = sw / canvasRatio;
+          sx = 0; sy = (img.height - sh)/2;
+        }
+        ctx.drawImage(img, sx,sy,sw,sh, 0,0,canvas.width,canvas.height);
+        // subtle overlay for neon glow effect
+        ctx.fillStyle = "rgba(0,0,0,0.12)";
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        // optional: light border
+        ctx.strokeStyle = "rgba(255,160,230,0.08)";
+        ctx.lineWidth = 6;
+        roundRectStroke(ctx, 3,3,canvas.width-6,canvas.height-6, radius-3);
+        // convert to texture
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.needsUpdate = true;
+        resolve(tex);
+      };
+      img.onerror = ()=>{
+        // fallback: plain color
+        const canvas = document.createElement('canvas');
+        canvas.width = size; canvas.height = Math.round(size*(4/3));
+        const ctx = canvas.getContext('2d');
+        roundRect(ctx,0,0,canvas.width,canvas.height, radius);
+        ctx.clip();
+        ctx.fillStyle = "#222";
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        const tex = new THREE.CanvasTexture(canvas);
+        resolve(tex);
+      };
+    });
+  }
+
+  function roundRect(ctx,x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+  function roundRectStroke(ctx,x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  // create text sprite (canvas based)
+  function createTextSprite(text, opts={}){
+    const size = opts.size || 36;
+    const glow = opts.glow !== undefined ? opts.glow : true;
+    const font = `${size}px "Helvetica Neue", Arial, sans-serif`;
+    const padding = 36;
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    // measure width
+    ctx.font = font;
+    const textWidth = Math.ceil(ctx.measureText(text).width);
+    canvas.width = textWidth + padding*2;
+    canvas.height = size + padding;
+    // draw glow by multiple outer stroked shadows
+    ctx.font = font;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const cx = padding;
+    const cy = canvas.height/2;
+    if(glow){
+      ctx.fillStyle = "rgba(255,180,230,0.02)";
+      for(let i=0;i<8;i++){
+        ctx.shadowColor = `rgba(255,140,200,${0.12 - i*0.012})`;
+        ctx.shadowBlur = 8 + i*6;
+        ctx.fillText(text, cx, cy);
+      }
+    }
+    // main text
+    ctx.shadowColor = 'rgba(0,0,0,0.0)';
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#fff';
+    ctx.fillText(text, cx, cy);
+    // bright stroke for neon edge
+    ctx.strokeStyle = 'rgba(255,200,230,0.25)';
+    ctx.lineWidth = 1;
+    ctx.strokeText(text, cx, cy);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    const mat = new THREE.SpriteMaterial({ map:tex, transparent:true, depthWrite:false });
+    const sp = new THREE.Sprite(mat);
+    const scale = (canvas.width / canvas.height) * (size * 0.12);
+    sp.scale.set(scale * 8, 8, 1);
+    sp.userData.seed = Math.random()*9999;
+    return sp;
+  }
+
+  // create heart sprite
+  function createHeartSprite(){
+    const size = 120;
+    const canvas = document.createElement('canvas');
+    canvas.width = size; canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    // draw heart path
+    ctx.fillStyle = "#ff4d6d";
+    ctx.beginPath();
+    const x = size/2, y = size/2;
+    ctx.moveTo(x, y+18);
+    ctx.bezierCurveTo(x+60, y-30, x+110, y+40, x, y+90);
+    ctx.bezierCurveTo(x-110, y+40, x-60, y-30, x, y+18);
+    ctx.closePath();
+    // drop shadow & glow
+    ctx.shadowColor = "rgba(255,77,109,0.55)";
+    ctx.shadowBlur = 20;
+    ctx.fill();
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    const mat = new THREE.SpriteMaterial({ map:tex, transparent:true });
+    const sp = new THREE.Sprite(mat);
+    sp.scale.set(24,24,1);
+    return sp;
+  }
+
+  // spawn a heart (re-uses)
+  function spawnHeart(initial=false){
+    const sp = createHeartSprite();
+    sp.position.set(rand(-window.innerWidth*0.5, window.innerWidth*1.5), rand(-100, window.innerHeight + 180), rand(-200, 220));
+    sp.userData = {
+      startX: sp.position.x,
+      startY: sp.position.y,
+      dur: rand(4200, 11000),
+      age: initial ? rand(0, 4000) : 0,
+      scale: rand(0.6,1.1)
+    };
+    sp.material.opacity = 0.9;
+    sp.scale.setScalar(sp.userData.scale * 0.9);
+    heartGroup.add(sp);
+    // ensure not too many hearts
+    if(heartGroup.children.length > 80) heartGroup.remove(heartGroup.children[0]);
+  }
+
+  // spawn a single card (plane) with texture
+  async function spawnCard(url, opts={}){
+    const tex = await createCardTexture(url, 512, 26);
+    const material = new THREE.MeshPhongMaterial({
+      map: tex,
+      transparent: true,
+      shininess: 14,
+      specular: new THREE.Color(0.18,0.05,0.06)
+    });
+    const aspect = (tex.image.width / tex.image.height) || (3/4);
+    const w = 120; const h = Math.round(w / aspect * 1.0);
+    const geo = new THREE.PlaneGeometry(w, h);
+    const mesh = new THREE.Mesh(geo, material);
+
+    // starting pos above view
+    const startX = rand(-window.innerWidth*0.25, window.innerWidth*0.25);
+    const startZ = rand(-220, 260);
+    mesh.position.set(startX, rand(280, 480), startZ);
+    mesh.rotation.y = rand(-0.3, 0.3);
+    mesh.userData = {
+      vx: rand(-30, 30),
+      vy: rand(-120, -40),
+      vz: rand(-6, 6),
+      tilt: rand(-0.12, 0.12),
+      life: rand(12, 25),
+      age: 0,
+      focus: opts.focus || false
+    };
+    // subtle border glow using sprite behind card
+    const glow = createGlowSprite(w*1.1, h*1.1);
+    glow.position.copy(mesh.position);
+    glow.position.z = mesh.position.z - 8;
+    glow.material.opacity = 0.18;
+    cardGroup.add(glow);
+    cardGroup.add(mesh);
+
+    // animate via requestAnimationFrame loop - we will not create separate loop,
+    // instead we simulate in a timeout here (simple)
+    let start = performance.now();
+    function step(t){
+      const dt = (t - start) / 1000;
+      start = t;
+      const s = mesh.userData;
+      if(!running) { requestAnimationFrame(step); return; }
+      s.age += dt;
+      // position update: fall down slowly and drift horizontally
+      mesh.position.y += s.vy * dt;
+      mesh.position.x += s.vx * dt * 0.02;
+      mesh.position.z += Math.sin(s.age) * 0.6 * s.vz;
+      mesh.rotation.z = Math.sin(s.age*0.6) * 0.06 + s.tilt;
+      // fade in/out
+      const lifeP = s.age / s.life;
+      mesh.material.opacity = lifeP < 0.08 ? lifeP/0.08 : (lifeP > 0.92 ? 1 - (lifeP-0.92)/0.08 : 1);
+      glow.material.opacity = mesh.material.opacity * 0.12;
+      glow.position.x = mesh.position.x; glow.position.y = mesh.position.y; glow.position.z = mesh.position.z - 8;
+
+      if(mesh.position.y < -220 || lifeP > 1.02){
+        // remove
+        mesh.geometry.dispose();
+        mesh.material.map && (mesh.material.map.dispose && mesh.material.map.dispose());
+        mesh.material.dispose();
+        cardGroup.remove(mesh);
+        cardGroup.remove(glow);
+        return;
+      }
+      requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
+
+  function createGlowSprite(w,h){
+    const size = Math.max(128, Math.round(Math.max(w,h)));
+    const canvas = document.createElement('canvas');
+    canvas.width = size; canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const grd = ctx.createRadialGradient(size/2, size/2, 0, size/2, size/2, size/1.6);
+    grd.addColorStop(0, "rgba(255,120,180,0.35)");
+    grd.addColorStop(0.5, "rgba(255,120,180,0.06)");
+    grd.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = grd;
+    ctx.fillRect(0,0,size,size);
+    const tex = new THREE.CanvasTexture(canvas);
+    const mat = new THREE.SpriteMaterial({ map:tex, blending: THREE.AdditiveBlending, transparent:true, depthWrite:false });
+    const spr = new THREE.Sprite(mat);
+    spr.scale.set(w, h, 1);
+    return spr;
+  }
+
+  // spawn wave of cards
+  function spawnCardWave(){
+    for(let i=0;i<CARDS_BATCH;i++){
+      const url = imageUrls[(Date.now() + i) % imageUrls.length];
+      setTimeout(()=> spawnCard(url), i * rand(200, 900));
+    }
+    setTimeout(spawnCardWave, 9000 + Math.random()*5000);
+  }
+
+  // random helper
+  function rand(a,b){ return a + Math.random()*(b-a); }
+
+  // toggle music
+  function toggleMusic(){
+    if(!audioPlaying){
+      audio.play().catch(()=>{ /* autoplay blocked - user click required */});
+      playBtn.textContent = 'Pause Music';
+      audioPlaying = true;
+    } else {
+      audio.pause();
+      playBtn.textContent = 'Play Music';
+      audioPlaying = false;
+    }
+  }
+
+  // handle file uploads to add images
+  function handleFiles(e){
+    const files = e.target.files;
+    if(!files || files.length===0) return;
+    const newUrls = [];
+    // read files as data URLs
+    let loaded = 0;
+    loadingEl.style.display = 'block';
+    for(let i=0;i<files.length;i++){
+      const f = files[i];
+      const reader = new FileReader();
+      reader.onload = function(ev){
+        imageUrls.push(ev.target.result);
+        loaded++;
+        if(loaded === files.length){
+          loadingEl.style.display = 'none';
+        }
+      };
+      reader.readAsDataURL(f);
+    }
+  }
+
+  // UI helper: uploadBtn label
+  uploadBtn.addEventListener('click', ()=> fileInput.click());
+
+  // allow drag-and-drop of images
+  window.addEventListener('dragover', e=> e.preventDefault());
+  window.addEventListener('drop', e=>{
+    e.preventDefault();
+    const files = e.dataTransfer.files;
+    if(files && files.length){
+      fileInput.files = files;
+      handleFiles({ target: fileInput });
+    }
+  });
+
+  // small utility to spawn extra hearts over time
+  setInterval(()=> {
+    if(Math.random() < 0.5) spawnHeart();
+  }, 800);
+
+  </script>
+</body>
+</html><!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>I love you — 3D Gallery</title>
+<style>
+  :root{
+    --bg1:#040014;
+    --bg2:#16032b;
+    --neon: #ffb3e6;
+    --accent: #ff66b3;
+    --heart:#ff4d6d;
+  }
+  html,body{height:100%;margin:0}
+  body{
+    background: radial-gradient(1200px 600px at 10% 10%, rgba(255,100,200,.04), transparent 15%),
+                radial-gradient(1000px 500px at 90% 90%, rgba(100,80,255,.03), transparent 15%),
+                linear-gradient(180deg,var(--bg1),var(--bg2));
+    overflow:hidden;
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    color:white;
+  }
+  #ui {
+    position: fixed; left: 16px; bottom: 16px; z-index: 20;
+    display:flex; gap:12px; align-items:center;
+    background: linear-gradient(180deg, rgba(0,0,0,.35), rgba(0,0,0,.25));
+    border-radius: 12px; padding: 8px 12px; backdrop-filter: blur(6px);
+    box-shadow: 0 6px 20px rgba(0,0,0,.6);
+  }
+  #ui button{
+    background: var(--accent); color:#fff; border:0; padding:8px 12px; border-radius:8px;
+    cursor:pointer; font-weight:600;
+  }
+  #ui input[type=file]{display:none}
+  #title {
+    position: fixed; left: 50%; transform: translateX(-50%); top: 18px; z-index:20;
+    font-weight:700; letter-spacing:.6px; color:var(--neon); text-shadow:0 0 10px rgba(255,160,230,.8);
+    pointer-events:none;
+  }
+  /* small help */
+  #help { position: fixed; right: 14px; bottom: 14px; z-index:20; color: rgba(255,255,255,.75); font-size:13px; }
+  /* loader */
+  #loading { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index:30; }
+</style>
+</head>
+<body>
+  <div id="title">I love you so much baby ♡</div>
+
+  <div id="ui">
+    <button id="playBtn">Play Music</button>
+    <button id="toggleBtn">Pause Animation</button>
+    <label style="display:inline-flex;align-items:center;gap:8px;">
+      <input id="fileInput" type="file" accept="image/*" multiple />
+      <button id="uploadBtn" type="button">Upload Images</button>
+    </label>
+    <button id="muteBtn">Mute</button>
+  </div>
+
+  <div id="help">Click anywhere to spawn a card • Tap controls to change music / images</div>
+  <div id="loading">Loading…</div>
+
+  <!-- three.js from CDN -->
+  <script src="https://unpkg.com/three@0.156.0/build/three.min.js"></script>
+  <script>
+  /************************************************************************
+   * Professional single-file Three.js scene:
+   * - 3D "cards" with rounded-corner canvas textures (images)
+   * - neon text sprites
+   * - heart sprites
+   * - music playback (HTMLAudioElement) + basic controls
+   *
+   * Usage:
+   * - Replace imageUrls[] with your public image links OR upload via UI.
+   * - Replace musicUrl with your mp3 link (public).
+   * - Deploy index.html to Netlify / Vercel / GitHub Pages.
+   ************************************************************************/
+
+  // ===== CONFIG =====
+  // Replace these with your public images (or upload via UI below).
+  let imageUrls = [
+    // sample placeholders (replace)
+    "https://i.imgur.com/0Z8Y3rK.jpeg",
+    "https://i.imgur.com/E0Jxk8p.jpeg",
+    "https://i.imgur.com/7oI0A2M.jpeg",
+    "https://i.imgur.com/2yQ0kB7.jpeg",
+    "https://i.imgur.com/DZ7s0kh.jpeg"
+  ];
+
+  // Music (replace with your mp3 URL). You can also press "Play Music" and it will play.
+  const musicUrl = "https://cdn.pixabay.com/download/audio/2022/03/15/audio_46a8c5a6cc.mp3?filename=relaxed-ambient-111707.mp3";
+
+  const MESSAGE = "I love you so much baby ♡";
+  const LINE_COUNT = 12;
+  const HEART_COUNT = 16;
+  const CARDS_BATCH = 5;
+
+  // ===== END CONFIG =====
+
+  // global three.js vars
+  let scene, camera, renderer, clock;
+  let cardGroup, textGroup, heartGroup, starGeo;
+  let running = true;
+
+  // audio
+  const audio = new Audio(musicUrl);
+  audio.loop = true;
+  let audioPlaying = false;
+
+  // UI elems
+  const playBtn = document.getElementById('playBtn');
+  const toggleBtn = document.getElementById('toggleBtn');
+  const muteBtn = document.getElementById('muteBtn');
+  const fileInput = document.getElementById('fileInput');
+  const uploadBtn = document.getElementById('uploadBtn');
+  const loadingEl = document.getElementById('loading');
+
+  // init
+  init();
+  animate();
+
+  function init(){
+    loadingEl.style.display = 'block';
+    // scene + camera
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(50, window.innerWidth/window.innerHeight, 1, 4000);
+    camera.position.set(0, 60, 420);
+
+    // renderer
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    // lights
+    const amb = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(amb);
+    const dir = new THREE.DirectionalLight(0xffc0e8, 0.6);
+    dir.position.set(0, 200, 200);
+    scene.add(dir);
+
+    // groups
+    cardGroup = new THREE.Group(); scene.add(cardGroup);
+    textGroup = new THREE.Group(); scene.add(textGroup);
+    heartGroup = new THREE.Group(); scene.add(heartGroup);
+
+    // stars (particles)
+    const stars = new THREE.BufferGeometry();
+    const starCount = 1200;
+    const positions = new Float32Array(starCount * 3);
+    for(let i=0;i<starCount;i++){
+      positions[i*3+0] = (Math.random() - 0.5) * 3000;
+      positions[i*3+1] = (Math.random() - 0.5) * 1600;
+      positions[i*3+2] = (Math.random() - 0.5) * 3000 - 400;
+    }
+    stars.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const starMat = new THREE.PointsMaterial({ color:0xffffff, size:1.6, transparent:true, opacity:0.9 });
+    const starPoints = new THREE.Points(stars, starMat);
+    scene.add(starPoints);
+
+    // create neon text sprites
+    for(let i=0;i<LINE_COUNT;i++){
+      const s = createTextSprite(MESSAGE, { size: rand(18, 44), glow: true });
+      // spread vertically and in z for depth
+      s.position.x = -window.innerWidth * 0.6 + Math.random() * window.innerWidth * 1.6;
+      s.position.y = rand(-120, 160);
+      s.position.z = rand(-200, 220);
+      s.userData.speed = rand(8, 24);
+      textGroup.add(s);
+    }
+
+    // hearts initial
+    for(let i=0;i<HEART_COUNT;i++){
+      spawnHeart(true);
+    }
+
+    // initial card wave
+    spawnCardWave();
+
+    // clock
+    clock = new THREE.Clock();
+
+    // events
+    window.addEventListener('resize', onResize);
+    document.addEventListener('click', e=> {
+      // spawn a focused card where clicked
+      const url = imageUrls[Math.floor(Math.random()*imageUrls.length)];
+      spawnCard(url, { focus:true });
+    });
+
+    // UI
+    playBtn.addEventListener('click', toggleMusic);
+    toggleBtn.addEventListener('click', ()=> {
+      running = !running;
+      toggleBtn.textContent = running ? 'Pause Animation' : 'Resume Animation';
+    });
+    muteBtn.addEventListener('click', ()=> {
+      audio.muted = !audio.muted;
+      muteBtn.textContent = audio.muted ? 'Unmute' : 'Mute';
+    });
+
+    uploadBtn.addEventListener('click', ()=> fileInput.click());
+    fileInput.addEventListener('change', handleFiles);
+
+    // hide loader after small delay
+    setTimeout(()=> loadingEl.style.display='none', 800);
+  }
+
+  function onResize(){
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  function animate(){
+    requestAnimationFrame(animate);
+    if(!clock) return;
+    const dt = clock.getDelta();
+
+    if(running){
+      // move text lines left->right and wrap
+      textGroup.children.forEach((s)=>{
+        s.position.x += (s.userData.speed * dt) * (window.innerWidth/1200);
+        if(s.position.x > window.innerWidth*0.9) s.position.x = -window.innerWidth*0.9;
+        // subtle bobbing
+        s.position.y += Math.sin((performance.now()*0.0004) + s.userData.seed) * 0.02;
+      });
+
+      // hearts animate upward
+      heartGroup.children.forEach((h,i)=>{
+        h.userData.age += dt*1000;
+        const p = h.userData.age / h.userData.dur;
+        h.position.y = h.userData.startY + (1 - p) * (window.innerHeight + 300) * -1; // go up
+        h.position.x = h.userData.startX + Math.sin(p*Math.PI*4) * 12;
+        h.material.opacity = 1 - Math.min(1, Math.max(0, (p-0.7)/0.3));
+        h.scale.setScalar(h.userData.scale * (1 + Math.sin(p*Math.PI)*0.06));
+        if(p >= 1){ // recycle
+          h.userData.age = 0;
+          h.userData.startY = rand(-50, window.innerHeight + 200);
+          h.userData.startX = rand(-window.innerWidth*0.5, window.innerWidth*1.5);
+          h.userData.dur = rand(4200, 11000);
+        }
+      });
+
+      // occasionally spawn new hearts
+      if(Math.random() < 0.016) spawnHeart();
+
+      // camera subtle float
+      camera.position.x = Math.sin(performance.now()*0.0004) * 24;
+      camera.position.y = 40 + Math.sin(performance.now()*0.0006) * 10;
+      camera.lookAt(0, 20, 0);
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  /* ----------------- helpers ----------------- */
+
+  // create canvas texture with rounded rect + image
+  function createCardTexture(imgUrl, size=512, radius=36){
+    // returns a Promise resolving to THREE.Texture
+    return new Promise((resolve)=>{
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.src = imgUrl;
+      img.onload = ()=>{
+        const canvas = document.createElement('canvas');
+        canvas.width = size; canvas.height = Math.round(size * (4/3)); // portrait ratio
+        const ctx = canvas.getContext('2d');
+        // rounded clip
+        roundRect(ctx, 0,0,canvas.width,canvas.height,radius);
+        ctx.clip();
+        // fill background (soft)
+        ctx.fillStyle = "#0f0f10";
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        // draw image with cover behavior
+        const imgRatio = img.width / img.height;
+        const canvasRatio = canvas.width / canvas.height;
+        let sx, sy, sw, sh;
+        if(imgRatio > canvasRatio){
+          // image wider -> crop sides
+          sh = img.height;
+          sw = sh * canvasRatio;
+          sx = (img.width - sw)/2; sy = 0;
+        } else {
+          sw = img.width;
+          sh = sw / canvasRatio;
+          sx = 0; sy = (img.height - sh)/2;
+        }
+        ctx.drawImage(img, sx,sy,sw,sh, 0,0,canvas.width,canvas.height);
+        // subtle overlay for neon glow effect
+        ctx.fillStyle = "rgba(0,0,0,0.12)";
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        // optional: light border
+        ctx.strokeStyle = "rgba(255,160,230,0.08)";
+        ctx.lineWidth = 6;
+        roundRectStroke(ctx, 3,3,canvas.width-6,canvas.height-6, radius-3);
+        // convert to texture
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.needsUpdate = true;
+        resolve(tex);
+      };
+      img.onerror = ()=>{
+        // fallback: plain color
+        const canvas = document.createElement('canvas');
+        canvas.width = size; canvas.height = Math.round(size*(4/3));
+        const ctx = canvas.getContext('2d');
+        roundRect(ctx,0,0,canvas.width,canvas.height, radius);
+        ctx.clip();
+        ctx.fillStyle = "#222";
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        const tex = new THREE.CanvasTexture(canvas);
+        resolve(tex);
+      };
+    });
+  }
+
+  function roundRect(ctx,x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+  function roundRectStroke(ctx,x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  // create text sprite (canvas based)
+  function createTextSprite(text, opts={}){
+    const size = opts.size || 36;
+    const glow = opts.glow !== undefined ? opts.glow : true;
+    const font = `${size}px "Helvetica Neue", Arial, sans-serif`;
+    const padding = 36;
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    // measure width
+    ctx.font = font;
+    const textWidth = Math.ceil(ctx.measureText(text).width);
+    canvas.width = textWidth + padding*2;
+    canvas.height = size + padding;
+    // draw glow by multiple outer stroked shadows
+    ctx.font = font;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const cx = padding;
+    const cy = canvas.height/2;
+    if(glow){
+      ctx.fillStyle = "rgba(255,180,230,0.02)";
+      for(let i=0;i<8;i++){
+        ctx.shadowColor = `rgba(255,140,200,${0.12 - i*0.012})`;
+        ctx.shadowBlur = 8 + i*6;
+        ctx.fillText(text, cx, cy);
+      }
+    }
+    // main text
+    ctx.shadowColor = 'rgba(0,0,0,0.0)';
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#fff';
+    ctx.fillText(text, cx, cy);
+    // bright stroke for neon edge
+    ctx.strokeStyle = 'rgba(255,200,230,0.25)';
+    ctx.lineWidth = 1;
+    ctx.strokeText(text, cx, cy);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    const mat = new THREE.SpriteMaterial({ map:tex, transparent:true, depthWrite:false });
+    const sp = new THREE.Sprite(mat);
+    const scale = (canvas.width / canvas.height) * (size * 0.12);
+    sp.scale.set(scale * 8, 8, 1);
+    sp.userData.seed = Math.random()*9999;
+    return sp;
+  }
+
+  // create heart sprite
+  function createHeartSprite(){
+    const size = 120;
+    const canvas = document.createElement('canvas');
+    canvas.width = size; canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    // draw heart path
+    ctx.fillStyle = "#ff4d6d";
+    ctx.beginPath();
+    const x = size/2, y = size/2;
+    ctx.moveTo(x, y+18);
+    ctx.bezierCurveTo(x+60, y-30, x+110, y+40, x, y+90);
+    ctx.bezierCurveTo(x-110, y+40, x-60, y-30, x, y+18);
+    ctx.closePath();
+    // drop shadow & glow
+    ctx.shadowColor = "rgba(255,77,109,0.55)";
+    ctx.shadowBlur = 20;
+    ctx.fill();
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    const mat = new THREE.SpriteMaterial({ map:tex, transparent:true });
+    const sp = new THREE.Sprite(mat);
+    sp.scale.set(24,24,1);
+    return sp;
+  }
+
+  // spawn a heart (re-uses)
+  function spawnHeart(initial=false){
+    const sp = createHeartSprite();
+    sp.position.set(rand(-window.innerWidth*0.5, window.innerWidth*1.5), rand(-100, window.innerHeight + 180), rand(-200, 220));
+    sp.userData = {
+      startX: sp.position.x,
+      startY: sp.position.y,
+      dur: rand(4200, 11000),
+      age: initial ? rand(0, 4000) : 0,
+      scale: rand(0.6,1.1)
+    };
+    sp.material.opacity = 0.9;
+    sp.scale.setScalar(sp.userData.scale * 0.9);
+    heartGroup.add(sp);
+    // ensure not too many hearts
+    if(heartGroup.children.length > 80) heartGroup.remove(heartGroup.children[0]);
+  }
+
+  // spawn a single card (plane) with texture
+  async function spawnCard(url, opts={}){
+    const tex = await createCardTexture(url, 512, 26);
+    const material = new THREE.MeshPhongMaterial({
+      map: tex,
+      transparent: true,
+      shininess: 14,
+      specular: new THREE.Color(0.18,0.05,0.06)
+    });
+    const aspect = (tex.image.width / tex.image.height) || (3/4);
+    const w = 120; const h = Math.round(w / aspect * 1.0);
+    const geo = new THREE.PlaneGeometry(w, h);
+    const mesh = new THREE.Mesh(geo, material);
+
+    // starting pos above view
+    const startX = rand(-window.innerWidth*0.25, window.innerWidth*0.25);
+    const startZ = rand(-220, 260);
+    mesh.position.set(startX, rand(280, 480), startZ);
+    mesh.rotation.y = rand(-0.3, 0.3);
+    mesh.userData = {
+      vx: rand(-30, 30),
+      vy: rand(-120, -40),
+      vz: rand(-6, 6),
+      tilt: rand(-0.12, 0.12),
+      life: rand(12, 25),
+      age: 0,
+      focus: opts.focus || false
+    };
+    // subtle border glow using sprite behind card
+    const glow = createGlowSprite(w*1.1, h*1.1);
+    glow.position.copy(mesh.position);
+    glow.position.z = mesh.position.z - 8;
+    glow.material.opacity = 0.18;
+    cardGroup.add(glow);
+    cardGroup.add(mesh);
+
+    // animate via requestAnimationFrame loop - we will not create separate loop,
+    // instead we simulate in a timeout here (simple)
+    let start = performance.now();
+    function step(t){
+      const dt = (t - start) / 1000;
+      start = t;
+      const s = mesh.userData;
+      if(!running) { requestAnimationFrame(step); return; }
+      s.age += dt;
+      // position update: fall down slowly and drift horizontally
+      mesh.position.y += s.vy * dt;
+      mesh.position.x += s.vx * dt * 0.02;
+      mesh.position.z += Math.sin(s.age) * 0.6 * s.vz;
+      mesh.rotation.z = Math.sin(s.age*0.6) * 0.06 + s.tilt;
+      // fade in/out
+      const lifeP = s.age / s.life;
+      mesh.material.opacity = lifeP < 0.08 ? lifeP/0.08 : (lifeP > 0.92 ? 1 - (lifeP-0.92)/0.08 : 1);
+      glow.material.opacity = mesh.material.opacity * 0.12;
+      glow.position.x = mesh.position.x; glow.position.y = mesh.position.y; glow.position.z = mesh.position.z - 8;
+
+      if(mesh.position.y < -220 || lifeP > 1.02){
+        // remove
+        mesh.geometry.dispose();
+        mesh.material.map && (mesh.material.map.dispose && mesh.material.map.dispose());
+        mesh.material.dispose();
+        cardGroup.remove(mesh);
+        cardGroup.remove(glow);
+        return;
+      }
+      requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
+
+  function createGlowSprite(w,h){
+    const size = Math.max(128, Math.round(Math.max(w,h)));
+    const canvas = document.createElement('canvas');
+    canvas.width = size; canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const grd = ctx.createRadialGradient(size/2, size/2, 0, size/2, size/2, size/1.6);
+    grd.addColorStop(0, "rgba(255,120,180,0.35)");
+    grd.addColorStop(0.5, "rgba(255,120,180,0.06)");
+    grd.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = grd;
+    ctx.fillRect(0,0,size,size);
+    const tex = new THREE.CanvasTexture(canvas);
+    const mat = new THREE.SpriteMaterial({ map:tex, blending: THREE.AdditiveBlending, transparent:true, depthWrite:false });
+    const spr = new THREE.Sprite(mat);
+    spr.scale.set(w, h, 1);
+    return spr;
+  }
+
+  // spawn wave of cards
+  function spawnCardWave(){
+    for(let i=0;i<CARDS_BATCH;i++){
+      const url = imageUrls[(Date.now() + i) % imageUrls.length];
+      setTimeout(()=> spawnCard(url), i * rand(200, 900));
+    }
+    setTimeout(spawnCardWave, 9000 + Math.random()*5000);
+  }
+
+  // random helper
+  function rand(a,b){ return a + Math.random()*(b-a); }
+
+  // toggle music
+  function toggleMusic(){
+    if(!audioPlaying){
+      audio.play().catch(()=>{ /* autoplay blocked - user click required */});
+      playBtn.textContent = 'Pause Music';
+      audioPlaying = true;
+    } else {
+      audio.pause();
+      playBtn.textContent = 'Play Music';
+      audioPlaying = false;
+    }
+  }
+
+  // handle file uploads to add images
+  function handleFiles(e){
+    const files = e.target.files;
+    if(!files || files.length===0) return;
+    const newUrls = [];
+    // read files as data URLs
+    let loaded = 0;
+    loadingEl.style.display = 'block';
+    for(let i=0;i<files.length;i++){
+      const f = files[i];
+      const reader = new FileReader();
+      reader.onload = function(ev){
+        imageUrls.push(ev.target.result);
+        loaded++;
+        if(loaded === files.length){
+          loadingEl.style.display = 'none';
+        }
+      };
+      reader.readAsDataURL(f);
+    }
+  }
+
+  // UI helper: uploadBtn label
+  uploadBtn.addEventListener('click', ()=> fileInput.click());
+
+  // allow drag-and-drop of images
+  window.addEventListener('dragover', e=> e.preventDefault());
+  window.addEventListener('drop', e=>{
+    e.preventDefault();
+    const files = e.dataTransfer.files;
+    if(files && files.length){
+      fileInput.files = files;
+      handleFiles({ target: fileInput });
+    }
+  });
+
+  // small utility to spawn extra hearts over time
+  setInterval(()=> {
+    if(Math.random() < 0.5) spawnHeart();
+  }, 800);
+
+  </script>
+</body>
+</html>
